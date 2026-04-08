@@ -1,0 +1,6 @@
+README.md
+setup.py
+NoteApp.egg-info/PKG-INFO
+NoteApp.egg-info/SOURCES.txt
+NoteApp.egg-info/dependency_links.txt
+NoteApp.egg-info/top_level.txt
