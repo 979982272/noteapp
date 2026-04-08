@@ -1,7 +1,8 @@
 import sys
 import os
 import json
-from PyQt5.QtWidgets import QApplication, QWidget, QTextEdit, QVBoxLayout, QPushButton, QHBoxLayout, QGraphicsDropShadowEffect
+import winreg
+from PyQt5.QtWidgets import QApplication, QWidget, QTextEdit, QVBoxLayout, QPushButton, QHBoxLayout, QGraphicsDropShadowEffect, QCheckBox
 from PyQt5.QtCore import Qt, QPoint, QTimer, QEvent
 from PyQt5.QtGui import QCursor, QColor
 import ctypes
@@ -26,6 +27,43 @@ class IndicatorBar(QWidget):
         screen = QApplication.desktop().screenGeometry()
         self.move(screen.width() - self.width(), screen.height() - self.height() - 100)
         self.show()
+
+class CheckBoxWithCheck(QCheckBox):
+    """带打钩效果的复选框"""
+    def __init__(self, text, parent=None):
+        super().__init__(text, parent)
+        
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.isChecked():
+            from PyQt5.QtGui import QPainter, QPen
+            from PyQt5.QtCore import Qt as QtCore
+            from PyQt5.QtWidgets import QStyleOptionButton, QStyle
+            
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.Antialiasing)
+            
+            # 获取指示器位置
+            opt = QStyleOptionButton()
+            opt.initFrom(self)
+            opt.text = self.text()
+            opt.icon = self.icon()
+            
+            indicator_rect = self.style().subElementRect(
+                QStyle.SE_CheckBoxIndicator, 
+                opt, 
+                self
+            )
+            
+            # 绘制白色打钩
+            painter.setPen(QPen(QtCore.white, 2))
+            x = indicator_rect.center().x()
+            y = indicator_rect.center().y()
+            
+            # 绘制对勾
+            painter.drawLine(x - 3, y, x - 1, y + 3)
+            painter.drawLine(x - 1, y + 3, x + 4, y - 3)
+            painter.end()
 
 class NoteApp(QWidget):
     def __init__(self):
@@ -71,6 +109,9 @@ class NoteApp(QWidget):
         
         # 加载保存的数据
         self.load_data()
+        
+        # 加载开机启动设置
+        self.load_startup_setting()
         
         # 注释掉自动保存定时器，改为隐藏时保存
         # self.save_timer = QTimer(self)
@@ -126,6 +167,30 @@ class NoteApp(QWidget):
         header_layout.addWidget(self.close_btn)
         
         layout.addLayout(header_layout)
+        
+        # 开机启动选项
+        self.startup_checkbox = CheckBoxWithCheck(" 开机自动启动")
+        self.startup_checkbox.setStyleSheet("""
+            CheckBoxWithCheck {
+                color: #8B7355;
+                font-size: 14px;
+                padding: 5px;
+                spacing: 5px;
+            }
+            CheckBoxWithCheck::indicator {
+                width: 16px;
+                height: 16px;
+                border: 2px solid #C4B49A;
+                border-radius: 3px;
+                background-color: #FFFFFF;
+            }
+            CheckBoxWithCheck::indicator:checked {
+                background-color: #4CAF50;
+                border-color: #4CAF50;
+            }
+        """)
+        self.startup_checkbox.stateChanged.connect(self.on_startup_changed)
+        layout.addWidget(self.startup_checkbox)
         
         # 文本编辑区域
         self.text_edit = QTextEdit()
@@ -183,6 +248,66 @@ class NoteApp(QWidget):
         # 保存数据后关闭整个应用程序
         self.save_data()
         QApplication.instance().quit()
+    
+    def get_executable_path(self):
+        """获取可执行文件的完整路径"""
+        if getattr(sys, 'frozen', False):
+            # 打包后的exe运行
+            return sys.executable
+        else:
+            # 开发环境运行
+            return os.path.abspath(sys.argv[0])
+    
+    def is_startup_enabled(self):
+        """检查是否已设置为开机启动"""
+        try:
+            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, 
+                r"Software\Microsoft\Windows\CurrentVersion\Run", 
+                0, winreg.KEY_READ)
+            try:
+                value, _ = winreg.QueryValueEx(key, "NoteApp")
+                winreg.CloseKey(key)
+                return value == self.get_executable_path()
+            except WindowsError:
+                winreg.CloseKey(key)
+                return False
+        except WindowsError:
+            return False
+    
+    def set_startup(self, enabled):
+        """设置或取消开机启动"""
+        try:
+            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, 
+                r"Software\Microsoft\Windows\CurrentVersion\Run", 
+                0, winreg.KEY_WRITE)
+            if enabled:
+                winreg.SetValueEx(key, "NoteApp", 0, winreg.REG_SZ, 
+                    self.get_executable_path())
+            else:
+                try:
+                    winreg.DeleteValue(key, "NoteApp")
+                except WindowsError:
+                    pass
+            winreg.CloseKey(key)
+            return True
+        except WindowsError as e:
+            print(f"设置开机启动失败: {e}")
+            return False
+    
+    def load_startup_setting(self):
+        """加载开机启动设置到UI"""
+        is_enabled = self.is_startup_enabled()
+        self.startup_checkbox.setChecked(is_enabled)
+    
+    def on_startup_changed(self, state):
+        """开机启动选项改变时的处理"""
+        enabled = (state == Qt.Checked)
+        if self.set_startup(enabled):
+            status = "已开启" if enabled else "已关闭"
+            print(f"开机启动{status}")
+        else:
+            # 设置失败，恢复原状态
+            self.startup_checkbox.setChecked(not enabled)
     
     def load_data(self):
         # 从JSON文件加载数据
